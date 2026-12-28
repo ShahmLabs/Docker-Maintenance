@@ -39,7 +39,7 @@ function Remaining([double]$deadline,[int]$maximum) {
     return [int][math]::Max(0,[math]::Min($maximum,[math]::Floor($deadline-$clock.Elapsed.TotalSeconds)))
 }
 function Test-Inference([double]$deadline) {
-    $up=$false; $missingModel=$false; $message='Inference not verified'
+    $up=$false; $routeRestarting=$false; $missingModel=$false; $message='Inference not verified'
     try {
         $seconds=Remaining $deadline 10
         if ($seconds -lt 2) { throw 'Local readiness budget expired' }
@@ -60,8 +60,13 @@ function Test-Inference([double]$deadline) {
         Write-Log "RESULT: done=$($response.done), reason=$($response.done_reason), tokens=$tokens, duration=${elapsed}s"
         $up=($response.done -eq $true -and ($tokens -gt 0 -or -not [string]::IsNullOrWhiteSpace([string]$response.response)))
         $message=if ($up) { "Inference OK: model=$model, tokens=$tokens, duration=${elapsed}s" } else { "Inference failed: done=$($response.done), reason=$($response.done_reason), tokens=$tokens" }
-    } catch { $message="Inference failed: $($_.Exception.Message)"; $up=$false }
-    return [pscustomobject]@{Up=$up;Message=$message;MissingModel=$missingModel}
+    } catch {
+        $message="Inference failed: $($_.Exception.Message)"
+        $up=$false
+        # A 4B context switch can briefly remove the gateway route.
+        $routeRestarting = $_.Exception -is [Microsoft.PowerShell.Commands.HttpResponseException] -and [int]$_.Exception.Response.StatusCode -in 502,503
+    }
+    return [pscustomobject]@{Up=$up;Message=$message;MissingModel=$missingModel;RouteRestarting=$routeRestarting}
 }
 function Send-Push([bool]$up,[string]$message,[double]$deadline) {
     $secure=$null; $token=$null; $url=$null
@@ -158,10 +163,10 @@ function Invoke-InferenceCycle {
     if ($defer) { Write-Log "DEFER: $defer"; return 0 }
     # The controller can leave Maintenance before native 4B publishes its route.
     $first=Test-Inference 165
-    if ($first.MissingModel) {
+    if ($first.MissingModel -or $first.RouteRestarting) {
         $startupDeadline=[math]::Min(150.0,($clock.Elapsed.TotalSeconds+120.0))
         Write-Log 'WARMUP: waiting for the native 4B route before reporting missing residency'
-        while ($first.MissingModel) {
+        while ($first.MissingModel -or $first.RouteRestarting) {
             $defer=Get-AwacProbeDeferral
             if ($defer -and $defer -cne 'AWAC is already serving inference') { Write-Log "DEFER: $defer"; return 0 }
             if (-not (Wait-RecoveryTick $startupDeadline)) { break }
