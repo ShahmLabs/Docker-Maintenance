@@ -414,6 +414,11 @@ foreach ($item in $config.monitors) {
 
                                 $verifiedContainerCount = 0
                                 $hvInspected = @{}
+                                $gsc = $containers['artex-gsc']
+                                $standaloneGsc = $gsc.Name -ceq '/artex-gsc' -and
+                                    -not $gsc.Config.Labels.'com.docker.compose.project' -and
+                                    -not $gsc.Config.Labels.'com.docker.compose.service' -and
+                                    $gsc.Image -ceq 'sha256:d56381e83e300dcbca06ad17475d877a648a0f59263f45330da9d7d4c4c3bf05'
                                 foreach ($c in $containers.Values) {
                                     if ($c.State.Running -ne $true) {
                                         continue
@@ -524,11 +529,11 @@ foreach ($item in $config.monitors) {
                                                 'artex-runner' = @('artex_runner-net')
                                                 'postgres' = @('artex_default')
                                                 'ghidra' = @('artex_ghidra-internal')
-                                                'gsc-scanner' = @('artex_default')
+                                                'gsc-scanner' = @('artex_runner-net')
                                                 'mcp-rea' = @('artex_default')
-                                                'scopesentry' = @('artex_default')
-                                                'scopesentry-mongo' = @('artex_default')
-                                                'scopesentry-redis' = @('artex_default')
+                                                'scopesentry' = @('artex_default','artex_runner-net')
+                                                'scopesentry-mongo' = @('artex_default','artex_runner-net')
+                                                'scopesentry-redis' = @('artex_default','artex_runner-net')
                                             }
                                             $webFiles = $containers['artex-web'].Config.Labels.'com.docker.compose.project.config_files'
                                             if ($webFiles -split ',' -match '(^|[\\/])docker-compose\.ghidra\.yml$') {
@@ -542,7 +547,10 @@ foreach ($item in $config.monitors) {
                                                 'scopesentry-mongo'='artex-scopesentry-mongo'
                                                 'scopesentry-redis'='artex-scopesentry-redis'
                                             }
-                                            if ($hvProject -cne 'artex' -or $service -cnotin $layout.Keys -or
+                                            if ($standaloneGsc -and $wudKuma91ContainerName -ceq 'artex-gsc') {
+                                                $service = 'gsc-scanner'
+                                            } elseif ($hvProject -cne 'artex') { throw 'Project drift' }
+                                            if ($service -cnotin $layout.Keys -or
                                                 $wudKuma91ContainerName -cne $serviceNames[$service] -or $c.HostConfig.Privileged -ne $false) { throw 'Service drift' }
                                             $links = @($c.NetworkSettings.Networks.PSObject.Properties)
                                             if ($service -ceq 'artex' -and $network -cin $links.Name) {
@@ -588,6 +596,10 @@ foreach ($item in $config.monitors) {
                                                             $peer.Id -cnotin $sharedBridge.Containers.PSObject.Properties.Name) { throw 'Proxy network drift' }
                                                         continue
                                                     }
+                                                    if ($standaloneGsc -and $member.Value.Name -ceq 'artex-gsc') {
+                                                        if ($peer.Id -cne $member.Name -or $link.Name -cne 'artex_runner-net') { throw 'Unexpected GSC peer' }
+                                                        continue
+                                                    }
                                                     if ($member.Value.Name -cne $serviceNames[$peerService]) { throw 'Unexpected ARTEX identity' }
                                                     if ($peer.Id -cne $member.Name -or $peer.Config.Labels.'com.docker.compose.project' -cne 'artex' -or
                                                         $link.Name -cnotin $layout[$peerService]) { throw 'Unexpected peer' }
@@ -596,6 +608,7 @@ foreach ($item in $config.monitors) {
                                             foreach ($port in $c.HostConfig.PortBindings.PSObject.Properties) {
                                                 foreach ($binding in $port.Value) {
                                                     $allowedPort = ($service -ceq 'artex' -and $port.Name -cin @('8787/tcp','8788/tcp')) -or
+                                                        ($standaloneGsc -and $service -ceq 'gsc-scanner' -and $port.Name -ceq '8001/tcp') -or
                                                         ($service -ceq 'scopesentry' -and $port.Name -ceq '8082/tcp')
                                                     if (-not $allowedPort -or
                                                         $binding.HostIp -cne '127.0.0.1' -or "$($binding.HostPort)/tcp" -cne $port.Name) { throw 'Port drift' }
