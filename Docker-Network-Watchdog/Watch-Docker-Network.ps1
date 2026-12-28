@@ -43,7 +43,16 @@ $statePath=Join-Path $root 'smart-watchdog-v2-state.json'
 $logPath=Join-Path $root 'smart-watchdog.log'
 $pausePath=Join-Path $root 'engine-recovery.pause'
 $overridePath=Join-Path $root 'allow-disruptive-engine-restart.flag'
-$tsIP='192.0.2.2'
+$tsIP = $env:TAILSCALE_IP
+if (!$tsIP) {
+    $config = Join-Path $root '.env'
+    if (Test-Path -LiteralPath $config) {
+        $tsIP = (Get-Content -LiteralPath $config | Where-Object { $_ -like 'TAILSCALE_IP=*' }) -replace '^TAILSCALE_IP=', ''
+    }
+}
+if (!$tsIP -or $tsIP -notmatch '^\d{1,3}(\.\d{1,3}){3}$' -or ![ipaddress]::TryParse($tsIP, [ref]$null)) {
+    throw 'Configure TAILSCALE_IP with the local IPv4 address'
+}
 $serviceAPI='D:\Docker\Maintenance\Notification-ServiceAPI\Submit-UnifiedEvent.ps1'
 $discordConfig=Join-Path $root 'watchdog-webhook.dpapi'
 $protected=@('qbittorrent','nextcloud-aio-nextcloud','nextcloud-aio-database')
@@ -852,7 +861,7 @@ try {
     if (-not $tsReady) {
         Log 'TAILSCALE address absent: recovery of tailnet-bound ports suppressed'
         $missingCount=CountFailure 'tailnet-missing' $true
-        if ($missingCount -eq 3) { Notify 'Docker | Tailscale Address Missing' 'Docker recovery of Tailscale-bound published ports is suspended while 192.0.2.2 is absent.' }
+        if ($missingCount -eq 3) { Notify 'Docker | Tailscale Address Missing' "Docker recovery of Tailscale-bound published ports is suspended while $tsIP is absent." }
         # Reset tailscale-port streaks so loss of interface is not counted as container failure.
         foreach ($entry in $tsPorts) { $null=CountFailure "tailport:$($entry.Container)" $false }
     } else {
