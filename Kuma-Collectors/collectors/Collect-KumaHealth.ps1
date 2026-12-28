@@ -4,6 +4,15 @@ $root = 'D:\Docker\Maintenance\Kuma-Collectors'
 $configPath = Join-Path $root 'monitors.json'
 if (-not (Test-Path -LiteralPath $configPath)) { throw 'Collector configuration not found' }
 $config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+function Get-NetworkCheckFailure([System.Management.Automation.ErrorRecord]$Failure) {
+    # Only show short validation labels. Docker errors may contain raw command output.
+    if ($Failure.Exception.GetType() -eq [System.Management.Automation.RuntimeException] -and
+        $Failure.TargetObject -is [string] -and $Failure.TargetObject -cmatch '^[A-Za-z ]{1,64}$') {
+        return $Failure.TargetObject
+    }
+    return "Inspection failed ($($Failure.Exception.GetType().Name))"
+}
+
 function Get-CollectorTask([string]$Path) {
     try {
         if (!$script:collectorScheduler) {
@@ -379,7 +388,7 @@ foreach ($item in $config.monitors) {
                         $missing = @()
 
                         if ($task.State -eq 'Disabled') {
-                            $msg = 'Shared network guard task is disabled'
+                            $msg = 'Network Guard task disabled | Kuma checks skipped'
                         }
                         elseif (-not $dockerInfo -or $dockerError) {
                             $msg = "Docker Engine unavailable: $dockerError"
@@ -487,7 +496,7 @@ foreach ($item in $config.monitors) {
                                             }
                                             if ($hvNet.Internal -ne (-not $hvPublished)) { throw 'Isolation changed' }
                                         } catch {
-                                            $missing += "$wudKuma91ContainerName (Visualizer network drift)"
+                                            $missing += "$wudKuma91ContainerName ($(Get-NetworkCheckFailure $_))"
                                         }
                                         continue
                                     }
@@ -515,7 +524,7 @@ foreach ($item in $config.monitors) {
                                                 @($net.Containers.PSObject.Properties).Count -ne 1 -or
                                                 $c.Id -cnotin $net.Containers.PSObject.Properties.Name) { throw 'Unexpected notes network' }
                                         } catch {
-                                            $missing += "$wudKuma91ContainerName (notes network drift)"
+                                            $missing += "$wudKuma91ContainerName ($(Get-NetworkCheckFailure $_))"
                                         }
                                         continue
                                     }
@@ -615,7 +624,7 @@ foreach ($item in $config.monitors) {
                                                 }
                                             }
                                         } catch {
-                                            $missing += "$wudKuma91ContainerName (ARTEX isolation drift)"
+                                            $missing += "$wudKuma91ContainerName ($(Get-NetworkCheckFailure $_))"
                                         }
                                         continue
                                     }
@@ -667,9 +676,14 @@ foreach ($item in $config.monitors) {
                                                 $missing += "$wudKuma91ContainerName (unexpected shared network member)"
                                             }
                                         }
-                                        if ('awac-ollama-private' -in $links -or 'awac-whisper-private' -in $links -or
-                                            $c.HostConfig.NetworkMode -eq 'host' -or $c.HostConfig.Privileged) {
-                                            $missing += "$wudKuma91ContainerName (isolation drift)"
+                                        $violations = @(
+                                            if ('awac-ollama-private' -in $links) { 'on private Ollama network' }
+                                            if ('awac-whisper-private' -in $links) { 'on private Whisper network' }
+                                            if ($c.HostConfig.NetworkMode -eq 'host') { 'host networking' }
+                                            if ($c.HostConfig.Privileged) { 'privileged container' }
+                                        )
+                                        if ($violations.Count) {
+                                            $missing += "$wudKuma91ContainerName ($($violations -join ', '))"
                                         }
                                         continue
                                     }
@@ -684,7 +698,7 @@ foreach ($item in $config.monitors) {
                                     }
 
                                     if (-not $attached) {
-                                        $missing += $c.Name.TrimStart('/')
+                                        $missing += "$($c.Name.TrimStart('/')) (missing from $network)"
                                     }
                                 }
 
@@ -700,12 +714,15 @@ foreach ($item in $config.monitors) {
                                 $up = $missing.Count -eq 0
 
                                 if ($up) {
-                                    $msg = "Shared network healthy; task=$($task.State); running containers verified=$verifiedContainerCount"
+                                    $msg = "Kuma network checks passed on $network ($verifiedContainerCount running containers)"
                                 }
                                 else {
-                                    $msg = "Network guard issues on $network — $($missing -join ', '); task=$($task.State)"
+                                    $msg = "Kuma network checks failed on $network | $($missing -join ', ')"
                                 }
                             }
+                        }
+                        if ($task.State -ne 'Disabled') {
+                            $msg = "Network Guard task=$($task.State), last result=$($info.LastTaskResult) | $msg"
                         }
                     }
                 }
