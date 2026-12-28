@@ -591,7 +591,7 @@ function EngineRecovery([string]$reason,[bool]$engineDown) {
     Notify 'Docker | Full Recovery' $reason
 }
 function Test-EngineReady {
-    $engine=Docker @('info','--format','{{.ServerVersion}}') 10
+    $engine=Docker @('version','--format','{{.Server.Version}}') 10
     if (-not $engine.OK -or $engine.Text -notmatch '^\d+\.\d+') { return $false }
     return ((Docker @('ps','--format','{{.Names}}') 10).OK)
 }
@@ -661,7 +661,7 @@ function Test-DnsAnswer {
     return $true
 }
 function Test-DnsEngine {
-    $r=Docker @('info','--format','{{.ServerVersion}}')
+    $r=Docker @('version','--format','{{.Server.Version}}')
     return ($r.OK -and $r.Text -match '^\d+\.\d+')
 }
 function Wait-DnsReady([int]$seconds=60) {
