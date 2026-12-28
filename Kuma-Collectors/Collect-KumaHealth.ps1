@@ -530,6 +530,10 @@ foreach ($item in $config.monitors) {
                                                 'scopesentry-mongo' = @('artex_default')
                                                 'scopesentry-redis' = @('artex_default')
                                             }
+                                            $webFiles = $containers['artex-web'].Config.Labels.'com.docker.compose.project.config_files'
+                                            if ($webFiles -split ',' -match '(^|[\\/])docker-compose\.ghidra\.yml$') {
+                                                $layout['artex'] += 'artex_ghidra-internal'
+                                            }
                                             $serviceNames = @{
                                                 'artex'='artex-web'; 'artex-runner'='artex-runner'; 'postgres'='artex-db'
                                                 'ghidra'='artex-ghidra-1'; 'gsc-scanner'='artex-gsc'
