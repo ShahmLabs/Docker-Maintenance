@@ -57,6 +57,7 @@ $serviceAPI='D:\Docker\Maintenance\Notification-ServiceAPI\Submit-UnifiedEvent.p
 $discordConfig=Join-Path $root 'watchdog-webhook.dpapi'
 $protected=@('qbittorrent','nextcloud-aio-nextcloud','nextcloud-aio-database')
 # Only these containers can be restarted by THIS watchdog. Never auto-restart protected data workloads.
+$noAutoStart=@('artex-mcp-rea','artex-scopesentry','artex-gsc')
 $httpServices=@(
     @{Container='local-uptime-kuma'; Inside='http://127.0.0.1:4301/'; Outside='http://127.0.0.1:4301/'},
     @{Container='wud'; Inside='http://127.0.0.1:10432/'; Outside='http://127.0.0.1:4302/'}
@@ -539,6 +540,7 @@ function Invoke-MemoryObservation {
 }
 
 function Target([string]$name,[string]$action,[string]$reason) {
+    if ($name -cin $noAutoStart) { return }
     if ($Mode -ne 'Run' -or (Test-Path $pausePath) -or $bootGrace -or $script:EngineActionIssued) { return }
     if ($name -in $protected) { Log "BLOCKED protected target $name"; return }
     $key="target:$name"
@@ -917,10 +919,13 @@ try {
             $lines=@($listing.Text -split '\r?\n' | Where-Object { $_ -match '\|' })
             $running=@($lines | Where-Object { $_ -match '\|running\|' }).Count
             $unhealthy=@($lines | Where-Object { $_ -match '\(unhealthy\)' }).Count
-            $expectedStops=0
+            $expectedStops=@($lines | Where-Object {
+                $parts=$_ -split '\|',4
+                $parts[2] -ceq 'exited' -and $parts[1] -cin $noAutoStart
+            }).Count
             if ($listing.OK -and $script:WhisperHealth.Id -and $script:WhisperHealth.State -cin @('Intentionally stopped for AWAC training','AWAC recovery grace')) {
                 $workerPrefix=$script:WhisperHealth.Id+'|local-whispersubs-gpu-worker|exited|'
-                $expectedStops=@($lines | Where-Object { $_.StartsWith($workerPrefix,[StringComparison]::Ordinal) }).Count
+                $expectedStops+=@($lines | Where-Object { $_.StartsWith($workerPrefix,[StringComparison]::Ordinal) }).Count
             }
             $healthy=($listing.OK -and $lines.Count -gt 0 -and ($running+$expectedStops) -eq $lines.Count -and $unhealthy -eq 0 -and $tsReady -and $dnsOK -and $bad.Count -eq 0 -and $targetHealth.Count -gt 0 -and -not ($targetHealth.Values -contains $false) -and -not $paused)
             $color=if ($healthy) {5763719} else {16763904}
