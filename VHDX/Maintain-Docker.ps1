@@ -91,6 +91,7 @@ function Get-DockerMaintenanceConflicts {
     foreach($name in '\HomeLab\Media\HEVC\CoordinateEncoding','\HomeLab\Docker\WUD\CoordinateAutomaticUpdates','\HomeLab\Docker\WUD\CoordinateManagedUpdates',
         '\HomeLab\Media\HEVC\CleanTorrents','\HomeLab\Services\Nextcloud\BackupOriginals','\HomeLab\Services\PhotoPrism\BackupSnapshot'){
         $task=Get-ScheduledTask -TaskPath (Get-MaintenanceTaskFolder $name) -TaskName ($name.Split('\')[-1]) -ErrorAction Stop
+        if($task.State -eq 'Disabled' -and !$task.Settings.Enabled -and $task.TaskName -in 'BackupOriginals','BackupSnapshot'){continue}
         $next=($task|Get-ScheduledTaskInfo -ErrorAction Stop).NextRunTime
         if($task.State -ne 'Ready' -or !$task.Settings.Enabled -or !$next -or $next -le $now.AddHours(2) -or
             !$task.Triggers.Count -or ($task.Triggers | Where-Object {
