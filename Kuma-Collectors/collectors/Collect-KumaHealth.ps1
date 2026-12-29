@@ -670,9 +670,17 @@ foreach ($item in $config.monitors) {
                                                 default { $null }
                                             }
                                             $service = if ($project -eq 'dashboarr') { 'dashboarr-backend' } else { $project }
+                                            $composeFiles = $hvLabels.'com.docker.compose.project.config_files' -split ','
+                                            $validFiles = $composeFiles.Count -eq 1
+                                            if ($project -ceq 'pocketrisu' -and $composeFiles.Count -eq 2 -and
+                                                $composeFiles[1] -imatch '\AD:\\Docker\\Maintenance\\WUD-Custom-Updates\\managed-receipts\\manual-[a-f0-9]{32}\\candidate\.json\z') {
+                                                $receiptPath = Join-Path (Split-Path $composeFiles[1]) 'receipt.json'
+                                                $receipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
+                                                $validFiles = $receipt.Container -ceq 'local-pocketrisu' -and $receipt.Status -ceq 'Healthy'
+                                            }
                                             if (!$project -or $hvProject -cne $project -or
                                                 $hvLabels.'com.docker.compose.service' -cne $service -or
-                                                $hvLabels.'com.docker.compose.project.config_files' -ine "D:\Docker\Compose\$project\compose.yaml") {
+                                                !$validFiles -or $composeFiles[0] -ine "D:\Docker\Compose\$project\compose.yaml") {
                                                 $missing += "$wudKuma91ContainerName (unexpected shared network member)"
                                             }
                                         }
