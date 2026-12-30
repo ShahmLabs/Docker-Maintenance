@@ -16,7 +16,8 @@ def main():
             raise ValueError('Invalid notification API configuration')
         os.environ.update(SERVICEAPI_HOST=settings['HOST'], SERVICEAPI_PORT=str(int(settings['PORT'])),
                           SERVICEAPI_TOKEN=settings['TOKEN'], SERVICEAPI_CONFIG=str(root / 'destinations.json'),
-                          SERVICEAPI_DB=str(root / 'events.sqlite3'))
+                          SERVICEAPI_DB=str(root / 'events.sqlite3'),
+                          SERVICEAPI_KUMA_DB='D:/Docker/Volumes/uptime-kuma/kuma.db')
         sys.argv = [str(root / 'service_api.py')]
     elif role == 'bridge':
         sys.argv = [str(root / 'serviceapi_bridge.py'), str(root / 'bridge-settings.json')]

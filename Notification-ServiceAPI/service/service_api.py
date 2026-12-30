@@ -19,6 +19,7 @@ Example: .\Start-ServiceAPI.ps1
 """
 import hashlib
 import hmac
+import http.client
 import json
 import os
 import re
@@ -29,6 +30,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import closing
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -157,6 +159,65 @@ def preserved_discord_payload(request):
         if 'fields' in embed and (not isinstance(embed['fields'], list) or len(embed['fields']) > 25):
             raise ValueError('Invalid fields')
     return {'username': username, 'content': content, 'allowed_mentions': {'parse': parsed}, 'embeds': embeds}
+
+
+def kuma_problem(database):
+    try:
+        with closing(http.client.HTTPConnection('127.0.0.1', 4301, timeout=3)) as client:
+            client.request('GET', '/dashboard')
+            response = client.getresponse()
+            if response.status != 200 or b'Uptime Kuma' not in response.read(4096):
+                return f'Unexpected dashboard response on port 4301 (HTTP {response.status}).'
+    except (OSError, http.client.HTTPException) as exc:
+        return f'Dashboard unreachable on port 4301 ({type(exc).__name__}). Check local-uptime-kuma.'
+    # Push traffic and group rollups can continue while scheduled probes are stuck.
+    try:
+        with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True, timeout=2)) as conn:
+            if not conn.execute("""
+                SELECT 1 FROM monitor m JOIN heartbeat h ON h.monitor_id=m.id
+                WHERE m.active=1 AND m.type IN ('http','port','dns')
+                  AND h.time BETWEEN datetime('now','-3 minutes') AND datetime('now','+1 minute')
+                LIMIT 1
+            """).fetchone():
+                return 'Dashboard reachable, but no active HTTP, port or DNS check ran in the last three minutes.'
+    except sqlite3.Error as exc:
+        return f'Dashboard reachable, but Alerts.API cannot verify the Kuma heartbeat database ({type(exc).__name__}).'
+    return None
+
+
+def record_kuma_change(problem):
+    with LOCK, closing(db()) as conn, conn:
+        conn.execute('CREATE TABLE IF NOT EXISTS kuma_watch (id INTEGER PRIMARY KEY, down INTEGER, event_id TEXT)')
+        last = conn.execute('SELECT down,event_id FROM kuma_watch WHERE id=1').fetchone()
+        if bool(problem) == bool(last and last[0]):
+            return
+        # Wait for the previous event to leave the queue so a retry cannot reverse the alert order.
+        if last and conn.execute("SELECT 1 FROM events WHERE id=? AND status='pending'", (last[1],)).fetchone():
+            return
+        config = json.loads((BASE / 'bridge-settings.json').read_text(encoding='utf-8-sig'))
+        target = validate_webhook(config['targets']['kuma'])
+        event = {'name': 'Uptime Kuma monitoring', 'type': 'down' if problem else 'up',
+                 'message': problem or 'Dashboard reachable and scheduled checks are recording heartbeats again.'}
+        payload = json.dumps(unified_notification_layout(event, discord_payload(event)))
+        now = time.time()
+        identifier = hashlib.sha256(f'kuma-watch-{time.time_ns()}'.encode()).hexdigest()
+        conn.execute("INSERT INTO events(id,payload,target,status,next_at,created_at) VALUES(?,?,?,'pending',?,?)",
+                     (identifier, payload, target, now, now))
+        conn.execute('INSERT OR REPLACE INTO kuma_watch VALUES(1,?,?)', (int(bool(problem)), identifier))
+
+
+def watch_kuma(server, database):
+    failures = successes = 0
+    while not STOP.wait(60):
+        try:
+            problem = kuma_problem(database)
+            failures = failures + 1 if problem else 0
+            successes = 0 if problem else successes + 1
+            if failures >= 3 or successes >= 2:
+                record_kuma_change(problem)
+            server.last_watch = time.monotonic()
+        except Exception as exc:
+            print('Kuma watch error:', type(exc).__name__, flush=True)
 
 
 def process(server):
@@ -346,6 +407,8 @@ class Handler(BaseHTTPRequestHandler):
             # A batch can wait on three 15-second deliveries and SQLite contention.
             if time.monotonic() - self.server.last_poll > 90:
                 return self.reply(503, {'status': 'queue stalled'})
+            if hasattr(self.server, 'last_watch') and time.monotonic() - self.server.last_watch > 150:
+                return self.reply(503, {'status': 'Kuma watch stalled'})
             return self.reply(200, {'status': 'ok'})
         parsed = urllib.parse.urlsplit(self.path)
         if parsed.path == '/v1/events/status':
@@ -421,6 +484,9 @@ def main():
         server.last_poll = time.monotonic()
         server.worker = threading.Thread(target=process, args=(server,), daemon=True)
         server.worker.start()
+        if database := os.environ.get('SERVICEAPI_KUMA_DB'):
+            server.last_watch = time.monotonic()
+            threading.Thread(target=watch_kuma, args=(server, Path(database)), daemon=True).start()
         print(f'ServiceAPI running on {HOST}:{PORT}', flush=True)
         try:
             server.serve_forever()
