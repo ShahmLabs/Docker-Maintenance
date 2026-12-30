@@ -15,7 +15,7 @@ PORT = int(CONFIG['port'])
 
 # KUMA_LEGACY_DISCORD_RESTORE_V1
 # Transform only the Kuma Discord payload. Other service formatting remains untouched.
-def _restore_legacy_kuma_embed(payload):
+def _restore_legacy_kuma_embed(payload, *, down):
     import re
     from datetime import datetime, timezone, timedelta
 
@@ -31,18 +31,7 @@ def _restore_legacy_kuma_embed(payload):
         return ''
 
     title = str(embed.get('title') or '')
-    low = title.lower()
-    down = ('down' in low or 'went down' in low or 'offline' in low)
-    up = ('up' in low or 'recovered' in low or 'back online' in low)
-    if down == up:
-        # Fallback to an unambiguous standard Discord embed color.
-        color = embed.get('color')
-        if color in (0xFF0000,0xDC3545,0xE53935,0xF44336):
-            down, up = True, False
-        elif color in (0x00FF00,0x28A745,0x22C55E,0x4CAF50):
-            down, up = False, True
-        else:
-            raise ValueError('Cannot determine whether Kuma event is UP or DOWN')
+    up = not down
 
     name = field('Service Name')
     if not name:
@@ -264,7 +253,8 @@ def normalise(kind, data):
         payload = {'username': 'Kuma Alerts',
                    'content': "@everyone [Shahm's PC Server Kuma agent here to Report!]",
                    'allowed_mentions': {'parse': ['everyone']}, 'embeds': [embed]}
-        payload = _restore_legacy_kuma_embed(payload)
+        if recovery or failure:
+            payload = _restore_legacy_kuma_embed(payload, down=failure)
         return {'name': 'Kuma', 'message': msg or title,
                 'discord_payload': payload,
                 'metadata': {'mention_everyone': True}}, name
