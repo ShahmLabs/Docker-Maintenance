@@ -22,6 +22,7 @@ import hmac
 import json
 import os
 import re
+import socket
 import sqlite3
 import threading
 import time
@@ -158,7 +159,7 @@ def preserved_discord_payload(request):
     return {'username': username, 'content': content, 'allowed_mentions': {'parse': parsed}, 'embeds': embeds}
 
 
-def process():
+def process(server):
     while not STOP.wait(1):
         try:
             with LOCK:
@@ -197,6 +198,7 @@ def process():
                         conn.commit()
                     finally:
                         conn.close()
+            server.last_poll = time.monotonic()
         except Exception as e:
             print('Worker error:', type(e).__name__, flush=True)
 
@@ -315,6 +317,15 @@ def normalize(payload):
 
 
 
+class NotificationServer(ThreadingHTTPServer):
+    if os.name == 'nt':
+        allow_reuse_address = False
+
+        def server_bind(self):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            super().server_bind()
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         # Deliberately avoid logging request paths and request bodies.
@@ -330,6 +341,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == '/healthz':
+            if not self.server.worker.is_alive():
+                return self.reply(503, {'status': 'worker stopped'})
+            # A batch can wait on three 15-second deliveries and SQLite contention.
+            if time.monotonic() - self.server.last_poll > 90:
+                return self.reply(503, {'status': 'queue stalled'})
             return self.reply(200, {'status': 'ok'})
         parsed = urllib.parse.urlsplit(self.path)
         if parsed.path == '/v1/events/status':
@@ -397,21 +413,21 @@ def main():
         raise SystemExit('SERVICEAPI_TOKEN must be set to a random secret of at least 32 characters')
     if HOST not in ('127.0.0.1', '::1'):
         raise SystemExit('For safety, bind to loopback only and connect other services through a restricted proxy')
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with LOCK:
-        conn = db()
-        conn.close()
-    thread = threading.Thread(target=process, daemon=True)
-    thread.start()
-    server = ThreadingHTTPServer((HOST, PORT), Handler)
-    print(f'ServiceAPI running on {HOST}:{PORT}', flush=True)
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        STOP.set()
-        server.server_close()
+    # Claim the listener before touching the outbox or starting a second sender.
+    with NotificationServer((HOST, PORT), Handler) as server:
+        DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+        with LOCK:
+            db().close()
+        server.last_poll = time.monotonic()
+        server.worker = threading.Thread(target=process, args=(server,), daemon=True)
+        server.worker.start()
+        print(f'ServiceAPI running on {HOST}:{PORT}', flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            STOP.set()
 
 
 if __name__ == '__main__':
