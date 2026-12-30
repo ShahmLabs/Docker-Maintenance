@@ -16,4 +16,15 @@
 ' Recovery: Check the gateway health and delivery record before retrying to avoid duplicate alerts
 ' Example: wscript.exe .\Start-Hidden.vbs <launcher arguments>
 Set w = CreateObject("WScript.Shell")
+Set fso = CreateObject("Scripting.FileSystemObject")
+root = fso.GetParentFolderName(WScript.ScriptFullName)
+If WScript.Arguments.Count = 1 Then
+    If LCase(WScript.Arguments(0)) = LCase(fso.BuildPath(root, "Start-ServiceAPI.ps1")) Then
+        host = fso.BuildPath(root, "Alerts.API.exe")
+        If fso.FileExists(host) Then
+            w.Run """" & host & """", 0, False
+            WScript.Quit 0
+        End If
+    End If
+End If
 w.Run """C:\Program Files\Python313\pythonw.exe"" -I -S -B -c ""import sys,subprocess as s;sys.exit(s.call(sys.argv[1:],creationflags=s.CREATE_NO_WINDOW))"" " & "pwsh.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File """ & WScript.Arguments(0) & """", 0, False

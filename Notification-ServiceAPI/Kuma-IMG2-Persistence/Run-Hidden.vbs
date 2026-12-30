@@ -16,4 +16,4 @@
 ' Recovery: Compare the bridge and canonical hashes with approved-sha256.txt and inspect guard.log
 ' Example: wscript.exe .\Run-Hidden.vbs
 Set sh = CreateObject("WScript.Shell")
-sh.Run """C:\Program Files\Python313\pythonw.exe"" -I -S -B -c ""import sys,subprocess as s;sys.exit(s.call(sys.argv[1:],creationflags=s.CREATE_NO_WINDOW))"" " & """C:\Program Files\PowerShell\7\pwsh.exe"" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File ""D:\Docker\Maintenance\Notification-ServiceAPI\Kuma-IMG2-Persistence\GuardKumaIMG2.ps1""", 0, False
+WScript.Quit sh.Run("""C:\Program Files\Python313\pythonw.exe"" -I -S -B -c ""import sys,subprocess as s;sys.exit(s.call(sys.argv[1:],creationflags=s.CREATE_NO_WINDOW))"" " & """C:\Program Files\PowerShell\7\pwsh.exe"" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File ""D:\Docker\Maintenance\Notification-ServiceAPI\Kuma-IMG2-Persistence\GuardKumaIMG2.ps1""", 0, True)

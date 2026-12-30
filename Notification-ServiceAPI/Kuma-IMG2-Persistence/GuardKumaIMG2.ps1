@@ -24,7 +24,6 @@ Recovery: Compare the bridge and canonical hashes with approved-sha256.txt and i
 $ErrorActionPreference = 'Stop'
 $root = 'D:\Docker\Maintenance\Notification-ServiceAPI'
 $bridge = Join-Path $root 'serviceapi_bridge.py'
-$settings = Join-Path $root 'bridge-settings.json'
 $dir = Join-Path $root 'Kuma-IMG2-Persistence'
 $canonical = Join-Path $dir 'serviceapi_bridge.IMG2.py'
 $hashFile = Join-Path $dir 'approved-sha256.txt'
@@ -39,6 +38,7 @@ try {
     $canonicalHash = (Get-FileHash -LiteralPath $canonical -Algorithm SHA256).Hash
     if ($canonicalHash -ne $approved) { Log 'ERROR: approved baseline changed. No action.'; exit 2 }
     $currentHash = if (Test-Path -LiteralPath $bridge) { (Get-FileHash -LiteralPath $bridge -Algorithm SHA256).Hash } else { '' }
+    $pending = Join-Path $dir 'bridge-reload.pending'
     $drift = $currentHash -ne $approved
     if ($drift) {
         $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -49,29 +49,51 @@ try {
         }
         & $py -c 'import ast,sys;ast.parse(open(sys.argv[1],encoding="utf-8-sig").read())' $canonical
         if ($LASTEXITCODE -ne 0) { throw 'Baseline Python syntax invalid.' }
+        [void](New-Item -ItemType File -Path $pending -Force)
         Copy-Item -LiteralPath $canonical -Destination $bridge -Force
+        if ((Get-FileHash -LiteralPath $bridge -Algorithm SHA256).Hash -ne $approved) { throw 'Bridge repair failed verification.' }
         Log "RESTORED: source drift (backup drift-$stamp.py)"
     }
-    $procs = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^pythonw?\.exe$' -and $_.CommandLine -like "*$bridge*" })
-    $ports = @(Get-NetTCPConnection -LocalPort 8719 -State Listen -ErrorAction SilentlyContinue)
-    $healthy = $procs.Count -eq 1 -and $ports.Count -eq 1 -and $ports[0].OwningProcess -eq $procs[0].ProcessId
-    if ($drift -or -not $healthy) {
-        # Never kill a different service that owns 8719.
-        if ($ports.Count -gt 0 -and -not ($procs | Where-Object ProcessId -eq $ports[0].OwningProcess)) {
-            Log 'ERROR: 8719 owned by a different process. No restart.'
-            exit 3
-        }
-        $exe = 'C:\Program Files\Python313\pythonw.exe'
-        if ($procs.Count -gt 0 -and $procs[0].ExecutablePath) { $exe = $procs[0].ExecutablePath }
-        if (-not (Test-Path -LiteralPath $exe)) { throw "Python launcher missing: $exe" }
-        foreach ($p in $procs) { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop }
-        Start-Sleep -Seconds 2
-        $child = Start-Process -FilePath $exe -ArgumentList @('"' + $bridge + '"', '"' + $settings + '"') -WorkingDirectory $root -WindowStyle Hidden -PassThru
-        Start-Sleep -Seconds 3
-        $newPort = @(Get-NetTCPConnection -LocalPort 8719 -State Listen -ErrorAction SilentlyContinue)
-        if ($newPort.Count -ne 1 -or $newPort[0].OwningProcess -ne $child.Id) { throw 'Bridge failed to bind 8719.' }
-        Log "PASS: bridge redeployed PID $($child.Id), drift=$drift"
+    # HLV owns availability and retries. Only a verified repair needs a process handoff.
+    if (!(Test-Path -LiteralPath $pending -PathType Leaf)) { exit 0 }
+    $native = Join-Path $root 'Alerts.Bridge.exe'
+    $bridgeProcess = {
+        Get-CimInstance Win32_Process -Filter "Name='Alerts.Bridge.exe' OR Name='pythonw.exe' OR Name='python.exe'" |
+            Where-Object { $_.ExecutablePath -eq $native -or
+                ($_.ExecutablePath -in @('C:\Program Files\Python313\pythonw.exe','C:\Program Files\Python313\python.exe') -and
+                 $_.CommandLine -like "*`"$bridge`"*") }
     }
+    $procs = @(& $bridgeProcess)
+    $ports = @(Get-NetTCPConnection -LocalPort 8719 -State Listen -ErrorAction SilentlyContinue)
+    if (!$ports.Count -and !$procs.Count) {
+        Remove-Item -LiteralPath $pending
+        exit 0
+    }
+    if ($ports.Count -ne 1 -or $procs.Count -ne 1 -or $ports[0].OwningProcess -ne $procs[0].ProcessId) {
+        Log 'ERROR: bridge ownership uncertain. No restart.'
+        exit 3
+    }
+    if ($procs[0].CreationDate -gt (Get-Item -LiteralPath $pending).LastWriteTime) {
+        Remove-Item -LiteralPath $pending
+        exit 0
+    }
+    $task = Get-ScheduledTask -TaskPath '\HomeLab\Monitoring\Notifications\' -TaskName RunServiceBridge
+    if (!$task.Settings.Enabled -or $task.Principal.RunLevel -ne 'Limited' -or $task.State -ne 'Ready') {
+        throw 'Limited bridge task unavailable. No restart.'
+    }
+    Stop-Process -Id $procs[0].ProcessId -Force -ErrorAction Stop
+    Start-ScheduledTask -InputObject $task
+    for ($attempt=0; $attempt -lt 12; $attempt++) {
+        Start-Sleep -Seconds 1
+        $procs = @(& $bridgeProcess)
+        $ports = @(Get-NetTCPConnection -LocalPort 8719 -State Listen -ErrorAction SilentlyContinue)
+        if ($ports.Count -eq 1 -and $procs.Count -eq 1 -and $ports[0].OwningProcess -eq $procs[0].ProcessId) {
+            Remove-Item -LiteralPath $pending
+            Log "PASS: repaired bridge running as PID $($procs[0].ProcessId)"
+            exit 0
+        }
+    }
+    throw 'Bridge failed to bind 8719 after repair.'
 }
 catch {
     Log "ERROR: $($_.Exception.Message)"
