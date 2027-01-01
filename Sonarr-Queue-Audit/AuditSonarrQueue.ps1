@@ -31,7 +31,6 @@ $TaskName = 'AuditQueue'
 $Root = 'D:\Docker\Maintenance\Sonarr-Queue-Audit'
 $LogRoot = 'D:\Docker\Reports\Sonarr-Queue-Audit'
 $InstalledScript = Join-Path $Root 'AuditSonarrQueue.ps1'
-$Launcher = Join-Path $Root 'Run-Queue-Audit-Hidden.vbs'
 $SonarrBase='http://127.0.0.1:8989/api/v3'
 $SonarrConfig='D:\Docker\Volumes\sonarr\config.xml'
 
@@ -96,7 +95,8 @@ switch ($Mode) {
         Write-Host 'Install requires -Mode Install. No scheduled task created.'
     }
     'Install' {
-        $pwsh=(Get-Command pwsh -ErrorAction Stop).Source
+        $launcherPath = Join-Path $env:LOCALAPPDATA 'HomeLab\Workers\Sonarr.QueueAudit.Host.exe'
+        if (!(Test-Path -LiteralPath $launcherPath -PathType Leaf) -or !(Test-Path -LiteralPath ($launcherPath.Replace('.Host.exe','.exe')) -PathType Leaf)) { throw 'Build Sonarr.QueueAudit with System-Scripts TaskLaunchers/Workers before installation.' }
         New-Item -ItemType Directory -Path $Root -Force | Out-Null
         New-Item -ItemType Directory -Path $LogRoot -Force | Out-Null
         $copyingFrom=$PSCommandPath
@@ -104,10 +104,8 @@ switch ($Mode) {
             throw 'Run Install from the Downloads script, not the installed location'
         }
         Copy-Item -LiteralPath $copyingFrom -Destination $InstalledScript -Force
-        $cmd='"'+$pwsh+'" -NoProfile -ExecutionPolicy Bypass -File "'+$InstalledScript+'" -Mode Run'
-        $vbs='CreateObject("WScript.Shell").Run '+('"'+($cmd.Replace('"','""'))+'"')+', 0, True'
-        Set-Content -LiteralPath $Launcher -Value $vbs -Encoding ascii
-        $action=New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\wscript.exe" -Argument ('"'+$Launcher+'"')
+        $arguments = '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -Mode Run' -f $InstalledScript
+        $action = New-ScheduledTaskAction -Execute $launcherPath -Argument $arguments
         $triggers=@(0,6,12,18 | ForEach-Object {
             New-ScheduledTaskTrigger -Daily -At ((Get-Date).Date.AddHours($_))
         })

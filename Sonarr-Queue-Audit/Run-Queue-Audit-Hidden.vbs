@@ -15,4 +15,5 @@
 ' SideEffects: Starts the scheduled worker
 ' Recovery: Use preview to check the queue before retrying
 ' Example: wscript.exe .\Run-Queue-Audit-Hidden.vbs
-CreateObject("WScript.Shell").Run """C:\Program Files\Python313\pythonw.exe"" -I -S -B -c ""import sys,subprocess as s;sys.exit(s.call(sys.argv[1:],creationflags=s.CREATE_NO_WINDOW))"" " & """C:\Program Files\PowerShell\7\pwsh.exe"" -NoProfile -ExecutionPolicy Bypass -File ""D:\Docker\Maintenance\Sonarr-Queue-Audit\AuditSonarrQueue.ps1"" -Mode Run", 0, True
+Set shell = CreateObject("WScript.Shell")
+WScript.Quit shell.Run("""C:\Program Files\Python313\pythonw.exe"" -I -S -B -c ""import sys,subprocess as s;sys.exit(s.call(sys.argv[1:],creationflags=s.CREATE_NO_WINDOW))"" " & """C:\Program Files\PowerShell\7\pwsh.exe"" -NoProfile -ExecutionPolicy Bypass -File ""D:\Docker\Maintenance\Sonarr-Queue-Audit\AuditSonarrQueue.ps1"" -Mode Run", 0, True)
