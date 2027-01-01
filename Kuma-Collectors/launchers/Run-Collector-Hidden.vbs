@@ -11,9 +11,9 @@
 ' Inputs: Collect-KumaHealth.ps1
 ' Outputs: Collector process
 ' Logging: collector.log
-' ExitCodes: See worker output and scheduler result
+' ExitCodes: Forwards PowerShell status
 ' SideEffects: Starts monitor checks
 ' Recovery: Inspect the worker log and monitor status before retrying
 ' Example: wscript.exe .\Run-Collector-Hidden.vbs
 Set shell = CreateObject("WScript.Shell")
-shell.Run """C:\Program Files\Python313\pythonw.exe"" -I -S -B -c ""import sys,subprocess as s;sys.exit(s.call(sys.argv[1:],creationflags=s.CREATE_NO_WINDOW))"" " & "pwsh.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File """ & WScript.Arguments(0) & """", 0, True
+WScript.Quit shell.Run("""C:\Program Files\Python313\pythonw.exe"" -I -S -B -c ""import sys,subprocess as s;sys.exit(s.call(sys.argv[1:],creationflags=s.CREATE_NO_WINDOW))"" " & """C:\Program Files\PowerShell\7\pwsh.exe"" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File """ & WScript.Arguments(0) & """", 0, True)
